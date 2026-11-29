@@ -21,10 +21,15 @@ def decode_feed(payload: bytes) -> gtfs_realtime_pb2.FeedMessage:
     return feed
 
 
-def fetch_feed(url: str, timeout: float = 15) -> gtfs_realtime_pb2.FeedMessage:
-    """Download and decode one feed. Raises on network or HTTP errors."""
+def fetch_payload(url: str, timeout: float = 15) -> bytes:
+    """Download a feed's raw bytes. Raises on network or HTTP errors."""
     response = requests.get(
         url, timeout=timeout, headers={"User-Agent": USER_AGENT}
     )
     response.raise_for_status()
-    return decode_feed(response.content)
+    return response.content
+
+
+def fetch_feed(url: str, timeout: float = 15):
+    """Download and decode one feed."""
+    return decode_feed(fetch_payload(url, timeout))
