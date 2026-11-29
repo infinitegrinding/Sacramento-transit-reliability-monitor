@@ -26,6 +26,14 @@ CREATE TABLE IF NOT EXISTS fetches (
 CREATE INDEX IF NOT EXISTS idx_fetches_feed_time
     ON fetches (feed, collected_at);
 
+-- Every distinct feed version, kept as compressed raw bytes so tables can be
+-- rebuilt later (e.g. with more stops per trip) without re-collecting.
+CREATE TABLE IF NOT EXISTS raw_payloads (
+    snapshot_id INTEGER PRIMARY KEY REFERENCES snapshots (id),
+    payload BLOB NOT NULL,               -- zlib-compressed protobuf bytes
+    raw_bytes INTEGER NOT NULL           -- size before compression
+);
+
 CREATE TABLE IF NOT EXISTS vehicle_positions (
     snapshot_id INTEGER NOT NULL REFERENCES snapshots (id),
     vehicle_id TEXT NOT NULL,
@@ -40,6 +48,33 @@ CREATE TABLE IF NOT EXISTS vehicle_positions (
 );
 CREATE INDEX IF NOT EXISTS idx_vehicle_history
     ON vehicle_positions (vehicle_id, vehicle_timestamp);
+
+CREATE TABLE IF NOT EXISTS trip_updates (
+    id INTEGER PRIMARY KEY,
+    snapshot_id INTEGER NOT NULL REFERENCES snapshots (id),
+    trip_id TEXT,
+    route_id TEXT,
+    vehicle_id TEXT,
+    update_timestamp INTEGER,            -- timestamp on the trip update itself
+    stops_in_update INTEGER NOT NULL     -- stops in the feed, before truncation
+);
+CREATE INDEX IF NOT EXISTS idx_trip_updates_snapshot
+    ON trip_updates (snapshot_id);
+CREATE INDEX IF NOT EXISTS idx_trip_updates_trip
+    ON trip_updates (trip_id, snapshot_id);
+
+CREATE TABLE IF NOT EXISTS stop_predictions (
+    trip_update_id INTEGER NOT NULL REFERENCES trip_updates (id),
+    stop_sequence INTEGER,
+    stop_id TEXT,
+    arrival_time INTEGER,                -- predicted, epoch s (NULL if absent)
+    departure_time INTEGER,              -- predicted, epoch s (NULL if absent)
+    schedule_relationship INTEGER        -- 0 scheduled, 1 skipped, 2 no data
+);
+CREATE INDEX IF NOT EXISTS idx_stop_predictions_trip
+    ON stop_predictions (trip_update_id);
+CREATE INDEX IF NOT EXISTS idx_stop_predictions_stop
+    ON stop_predictions (stop_id, arrival_time);
 """
 
 

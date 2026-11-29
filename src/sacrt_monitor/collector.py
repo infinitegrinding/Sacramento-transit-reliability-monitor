@@ -7,9 +7,9 @@ from google.protobuf.message import DecodeError
 
 from .db import connect, init_db
 from .feeds import FEED_URLS, decode_feed, fetch_payload
-from .storage import record_failure, store_vehicles
+from .storage import record_failure, store_alerts, store_trips, store_vehicles
 
-STORERS = {"vehicles": store_vehicles}
+STORERS = {"vehicles": store_vehicles, "trips": store_trips, "alerts": store_alerts}
 
 
 def collect_once(conn, feed, fetch=fetch_payload, clock=time.time) -> str:
@@ -31,7 +31,7 @@ def collect_once(conn, feed, fetch=fetch_payload, clock=time.time) -> str:
         return "failed"
 
     is_new = STORERS[feed](conn, message, collected_at, latency_ms,
-                           len(payload))
+                           payload)
     return "new" if is_new else "duplicate"
 
 
@@ -61,7 +61,7 @@ def main() -> None:
     parser.add_argument("--minutes", type=float, default=None,
                         help="stop after this many minutes (default: run forever)")
     args = parser.parse_args()
-    run(args.db, args.interval, args.minutes, feeds=["vehicles"])
+    run(args.db, args.interval, args.minutes, feeds=list(STORERS))
 
 
 if __name__ == "__main__":
