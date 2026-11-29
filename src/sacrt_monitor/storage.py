@@ -142,3 +142,33 @@ def store_trips(conn, message, collected_at, latency_ms, payload) -> bool:
 def store_alerts(conn, message, collected_at, latency_ms, payload) -> bool:
     return _store_feed(conn, "alerts", message, collected_at, latency_ms,
                        payload, _write_nothing)
+
+
+def start_run(conn, started_at, interval, feeds) -> int:
+    """Record that a collector process started. Returns its run ID."""
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO collector_runs (started_at, last_heartbeat_at, "
+            "interval_s, feeds) VALUES (?, ?, ?, ?)",
+            (started_at, started_at, interval, ",".join(feeds)),
+        )
+    return cur.lastrowid
+
+
+def heartbeat(conn, run_id, now) -> None:
+    """Record that the collector is still alive."""
+    with conn:
+        conn.execute(
+            "UPDATE collector_runs SET last_heartbeat_at = ? WHERE id = ?",
+            (now, run_id),
+        )
+
+
+def end_run(conn, run_id, ended_at, reason) -> None:
+    """Record a clean shutdown."""
+    with conn:
+        conn.execute(
+            "UPDATE collector_runs SET ended_at = ?, end_reason = ?, "
+            "last_heartbeat_at = ? WHERE id = ?",
+            (ended_at, reason, ended_at, run_id),
+        )

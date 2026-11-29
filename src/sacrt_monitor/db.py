@@ -75,6 +75,18 @@ CREATE INDEX IF NOT EXISTS idx_stop_predictions_trip
     ON stop_predictions (trip_update_id);
 CREATE INDEX IF NOT EXISTS idx_stop_predictions_stop
     ON stop_predictions (stop_id, arrival_time);
+
+-- One row per collector process. A NULL ended_at means it never shut down
+-- cleanly; last_heartbeat_at then shows when it was last known alive.
+CREATE TABLE IF NOT EXISTS collector_runs (
+    id INTEGER PRIMARY KEY,
+    started_at INTEGER NOT NULL,         -- our clock (epoch s, UTC)
+    last_heartbeat_at INTEGER NOT NULL,  -- updated after every cycle
+    ended_at INTEGER,
+    end_reason TEXT,                     -- 'finished' or 'interrupted'
+    interval_s REAL NOT NULL,
+    feeds TEXT NOT NULL
+);
 """
 
 

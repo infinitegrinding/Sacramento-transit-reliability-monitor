@@ -1,5 +1,7 @@
 """Collection loop: poll feeds, store new versions, log failures."""
 import argparse
+import logging
+import signal
 import time
 
 import requests
@@ -7,9 +9,23 @@ from google.protobuf.message import DecodeError
 
 from .db import connect, init_db
 from .feeds import FEED_URLS, decode_feed, fetch_payload
-from .storage import record_failure, store_alerts, store_trips, store_vehicles
+from .storage import (
+    end_run,
+    heartbeat,
+    record_failure,
+    start_run,
+    store_alerts,
+    store_trips,
+    store_vehicles,
+)
 
-STORERS = {"vehicles": store_vehicles, "trips": store_trips, "alerts": store_alerts}
+log = logging.getLogger("sacrt_monitor")
+
+STORERS = {
+    "vehicles": store_vehicles,
+    "trips": store_trips,
+    "alerts": store_alerts,
+}
 
 
 def collect_once(conn, feed, fetch=fetch_payload, clock=time.time) -> str:
@@ -30,31 +46,58 @@ def collect_once(conn, feed, fetch=fetch_payload, clock=time.time) -> str:
                        latency_ms)
         return "failed"
 
-    is_new = STORERS[feed](conn, message, collected_at, latency_ms,
-                           payload)
+    is_new = STORERS[feed](conn, message, collected_at, latency_ms, payload)
     return "new" if is_new else "duplicate"
 
 
-def run(db_path, interval, minutes, feeds) -> None:
+def _best_effort(action, *args) -> None:
+    """Run bookkeeping that must never stop the collector."""
+    try:
+        action(*args)
+    except Exception:
+        log.exception("bookkeeping failed: %s", action.__name__)
+
+
+def _raise_interrupt(signum, frame):
+    raise KeyboardInterrupt  # treat SIGTERM like Ctrl+C: stop cleanly
+
+
+def run(db_path, interval, minutes, feeds, collect=collect_once,
+        sleep=time.sleep) -> None:
     conn = connect(db_path)
     init_db(conn)
+    previous_handler = signal.signal(signal.SIGTERM, _raise_interrupt)
+    run_id = start_run(conn, int(time.time()), interval, feeds)
     end = time.time() + minutes * 60 if minutes else None
-    print(f"Collecting {', '.join(feeds)} every {interval}s into {db_path}. "
-          "Ctrl+C to stop.")
+    reason = "finished"
+    log.info("Collecting %s every %ss into %s. Ctrl+C to stop.",
+             ", ".join(feeds), interval, db_path)
     try:
         while end is None or time.time() < end:
             cycle_start = time.monotonic()
             for feed in feeds:
-                outcome = collect_once(conn, feed)
-                print(f"{time.strftime('%H:%M:%S')} {feed}: {outcome}")
-            time.sleep(max(0, interval - (time.monotonic() - cycle_start)))
+                try:
+                    outcome = collect(conn, feed)
+                except Exception as exc:  # last-resort net: keep collecting
+                    log.exception("unexpected error collecting %s", feed)
+                    outcome = "error"
+                    _best_effort(record_failure, conn, feed,
+                                 int(time.time()), type(exc).__name__)
+                log.info("%s: %s", feed, outcome)
+            _best_effort(heartbeat, conn, run_id, int(time.time()))
+            sleep(max(0, interval - (time.monotonic() - cycle_start)))
     except KeyboardInterrupt:
-        print("Stopped.")
+        reason = "interrupted"
     finally:
+        _best_effort(end_run, conn, run_id, int(time.time()), reason)
         conn.close()
+        signal.signal(signal.SIGTERM, previous_handler)
+        log.info("Stopped (%s).", reason)
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", default="data/sacrt.db")
     parser.add_argument("--interval", type=float, default=15)
